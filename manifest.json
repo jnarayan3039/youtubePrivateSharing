@@ -32,7 +32,8 @@
     {
       "resources": [
         "src/selectors.js",
-        "src/emails.js"
+        "src/emails.js",
+        "src/studio.js"
       ],
       "matches": [
         "https://studio.youtube.com/*"

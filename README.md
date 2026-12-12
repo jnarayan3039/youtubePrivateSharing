@@ -2,6 +2,12 @@
 
 Chrome extension that adds a list of email addresses to "Share privately" on your Private videos in YouTube Studio. Nothing leaves your browser.
 
+## Tampermonkey (recommended)
+1. `node build-userscript.mjs` → `dist/youtube-private-share.user.js`; open it in Tampermonkey (Dashboard → Utilities → import from file, or paste into a new script).
+2. Open https://studio.youtube.com — a panel appears bottom-right. On **Content**, click **Scan**; open a video's edit page and click **Diagnose** if "Visibility control not found" appears, then copy the output.
+3. Dry run first, as below. The run survives page reloads (state stored via `GM_setValue`).
+
+## Chrome extension (alternative)
 ## Install
 1. `chrome://extensions` → enable Developer mode → **Load unpacked** → pick this folder.
 2. Open https://studio.youtube.com and sign in.

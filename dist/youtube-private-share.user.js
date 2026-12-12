@@ -1,0 +1,369 @@
+// ==UserScript==
+// @name         YouTube Private Share
+// @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
+// @version      0.2.0
+// @description  Share your Private YouTube videos with a list of emails via YouTube Studio
+// @match        https://studio.youtube.com/*
+// @run-at       document-idle
+// @grant        GM_getValue
+// @grant        GM_setValue
+// ==/UserScript==
+
+const MAX_EMAILS = 50;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseEmails(text) {
+  const tokens = String(text ?? '').split(/[\s,;]+/).filter(Boolean).map(t => t.toLowerCase());
+  if (tokens.length === 0) return { emails: [], error: 'Enter at least one email' };
+  const bad = tokens.find(t => !EMAIL_RE.test(t));
+  if (bad) return { emails: [], error: `Invalid email: ${bad}` };
+  const emails = [...new Set(tokens)];
+  if (emails.length > MAX_EMAILS) {
+    return { emails: [], error: `Too many emails (${emails.length}); YouTube allows at most ${MAX_EMAILS}` };
+  }
+  return { emails, error: null };
+}
+
+function missingEmails(existing, wanted) {
+  const have = new Set(existing.map(e => e.toLowerCase()));
+  return wanted.filter(e => !have.has(e.toLowerCase()));
+}
+
+function createState(emails, videos, dryRun) {
+  return {
+    emails,
+    dryRun,
+    running: false,
+    items: videos.map(v => ({ id: v.id, title: v.title, status: 'pending' })),
+  };
+}
+
+function nextPending(state) {
+  return state.items.find(i => i.status === 'pending') ?? null;
+}
+
+function markItem(state, id, status, reason) {
+  return {
+    ...state,
+    items: state.items.map(i => {
+      if (i.id !== id) return i;
+      const next = { ...i, status };
+      if (reason !== undefined) next.reason = reason;
+      return next;
+    }),
+  };
+}
+
+function summary(state) {
+  const out = { done: 0, skipped: 0, failed: 0, pending: 0 };
+  for (const i of state.items) out[i.status]++;
+  return out;
+}
+
+// ALL YouTube Studio DOM knowledge lives here.
+// STATUS: UNVERIFIED against live Studio (written without access to a logged-in session).
+// Verify with the console helper in content.js: `__ytShareDebug()` on a Studio page.
+// Strategy: prefer visible text / aria-labels, fall back to Studio custom-element names.
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function waitFor(fn, timeoutMs = 10000, intervalMs = 200) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const v = fn();
+    if (v) return v;
+    await sleep(intervalMs);
+  }
+  return null;
+}
+
+// querySelectorAll that also descends into open shadow roots.
+function deepQueryAll(selector, root = document) {
+  const out = [...root.querySelectorAll(selector)];
+  for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot && el.id !== 'ytshare-panel-host') out.push(...deepQueryAll(selector, el.shadowRoot));
+  }
+  return out;
+}
+
+const visible = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+const text = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
+const label = el => `${el.getAttribute?.('aria-label') || ''} ${text(el)}`.trim();
+
+function findByText(selector, re, root = document) {
+  return deepQueryAll(selector, root).find(el => visible(el) && re.test(label(el))) || null;
+}
+
+// ---- Content (video list) page ----
+function findVideoRows() {
+  return deepQueryAll('ytcp-video-row');
+}
+
+function rowInfo(row) {
+  const link = row.querySelector('a[href*="/video/"]');
+  const m = link && link.getAttribute('href').match(/\/video\/([^/]+)/);
+  const vis = row.querySelector('.tablecell-visibility, [class*="visibility"]');
+  return {
+    id: m ? m[1] : null,
+    title: link ? (link.getAttribute('title') || text(link)) : '',
+    visibility: vis ? text(vis) : '',
+  };
+}
+
+function findNextPageButton() {
+  return deepQueryAll('#navigate-after, [aria-label="Next page"]').find(visible) || null;
+}
+
+// ---- Video edit page ----
+function findVisibilityButton() {
+  return deepQueryAll('ytcp-video-metadata-visibility #select-button, ytcp-video-metadata-visibility ytcp-icon-button, ytcp-video-metadata-visibility')
+    .find(visible)
+    || findByText('button, ytcp-button, ytcp-dropdown-trigger, [role="button"]', /visibility/i)
+    || findByText('ytcp-dropdown-trigger, ytcp-icon-button, button, [role="button"]', /^(private|public|unlisted)$/i);
+}
+
+function findPrivateRadio() {
+  return deepQueryAll('tp-yt-paper-radio-button[name="PRIVATE"]')[0]
+    || findByText('tp-yt-paper-radio-button, [role="radio"]', /^private\b/i);
+}
+
+const radioChecked = el =>
+  !!el && (el.hasAttribute('checked') || el.getAttribute('aria-checked') === 'true');
+
+function findSharePrivatelyButton() {
+  return findByText('button, ytcp-button, a, [role="button"]', /share privately/i);
+}
+
+function findShareEmailInput() {
+  return deepQueryAll('input').find(i => visible(i) && /add people|email|invite|name or email/i
+    .test(`${i.getAttribute('aria-label') || ''} ${i.placeholder || ''}`)) || null;
+}
+
+function readInvitedEmails() {
+  const dialog = deepQueryAll('ytcp-dialog, tp-yt-paper-dialog').filter(visible).pop();
+  const found = (dialog ? text(dialog) : '').match(/[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+/g) || [];
+  return [...new Set(found.map(e => e.toLowerCase()))];
+}
+
+function findSaveButton() {
+  return deepQueryAll('ytcp-button, button, [role="button"]')
+    .filter(el => visible(el) && /^(save|done)$/i.test(text(el))).pop() || null;
+}
+
+function findCancelButton() {
+  return findByText('ytcp-button, button, [role="button"]', /^(cancel|close)$/i);
+}
+
+// True once Studio confirms the save: a "Changes saved"/"Video updated" toast, or the page Save button is gone/disabled.
+function findSavedIndicator() {
+  if (deepQueryAll('ytcp-toast, tp-yt-paper-toast, #toast').some(t => visible(t) && /saved|updated/i.test(text(t)))) return true;
+  const b = findSaveButton();
+  return !b || b.hasAttribute('disabled') || b.getAttribute('aria-disabled') === 'true';
+}
+
+// Studio automation shared by the Chrome extension and the Tampermonkey bundle.
+
+
+async function scanPrivateVideos() {
+  const seen = new Map();
+  for (let page = 0; page < 200; page++) {
+    const rows = await waitFor(() => findVideoRows().length, 15000);
+    if (!rows) return { ok: false, error: 'No video list found. Open Studio > Content first.' };
+    const firstId = rowInfo(findVideoRows()[0]).id;
+    for (const row of findVideoRows()) {
+      const info = rowInfo(row);
+      if (info.id && /^private$/i.test(info.visibility)) seen.set(info.id, { id: info.id, title: info.title });
+    }
+    const next = findNextPageButton();
+    if (!next || next.hasAttribute('disabled') || next.getAttribute('aria-disabled') === 'true') break;
+    next.click();
+    const moved = await waitFor(() => {
+      const r = findVideoRows()[0];
+      return r && rowInfo(r).id !== firstId;
+    }, 10000);
+    if (!moved) return { ok: false, error: 'Page did not advance while scanning' };
+  }
+  return { ok: true, videos: [...seen.values()] };
+}
+
+async function closeDialog() {
+  const c = findCancelButton();
+  if (c) c.click();
+  await sleep(500);
+}
+
+async function shareVideo(emails, dryRun) {
+  const vis = await waitFor(findVisibilityButton, 15000);
+  if (!vis) return { status: 'failed', reason: 'Visibility control not found' };
+  vis.click();
+  const radio = await waitFor(findPrivateRadio, 8000);
+  if (!radio) return { status: 'failed', reason: 'Visibility dialog not found' };
+  if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
+  const shareBtn = findSharePrivatelyButton();
+  if (!shareBtn) { await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
+  shareBtn.click();
+  const input = await waitFor(findShareEmailInput, 8000);
+  if (!input) { await closeDialog(); return { status: 'failed', reason: 'Email input not found' }; }
+  const todo = missingEmails(readInvitedEmails(), emails);
+  if (todo.length === 0) { await closeDialog(); await closeDialog(); return { status: 'done', reason: 'already shared' }; }
+  for (const e of todo) {
+    input.focus();
+    input.value = e;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+    await sleep(300);
+  }
+  const still = missingEmails(readInvitedEmails(), emails);
+  if (still.length) { await closeDialog(); return { status: 'failed', reason: `could not add: ${still.join(', ')}` }; }
+  if (dryRun) { await closeDialog(); await closeDialog(); await closeDialog(); return { status: 'done', reason: 'dry run' }; }
+  for (let i = 0; i < 2; i++) { // inner dialog Done, then outer Save
+    const b = findSaveButton();
+    if (!b) return { status: 'failed', reason: 'Save button not found' };
+    b.click();
+    await sleep(1200);
+  }
+  const saved = await waitFor(findSavedIndicator, 15000);
+  if (!saved) { await closeDialog(); return { status: 'failed', reason: 'could not confirm save' }; }
+  return { status: 'done' };
+}
+
+// Lists elements that look like visibility controls so selectors can be fixed from real markup.
+function diagnose() {
+  const out = [];
+  const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
+  for (const el of deepQueryAll('*')) {
+    const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    const a = el.getAttribute('aria-label') || '';
+    if (!(re.test(a) || (el.children.length === 0 && re.test(t)))) continue;
+    const chain = []; let n = el;
+    for (let i = 0; i < 5 && n; i++, n = n.parentElement || (n.getRootNode && n.getRootNode().host)) {
+      chain.push(n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (n.getAttribute && n.getAttribute('role') ? `[role=${n.getAttribute('role')}]` : ''));
+    }
+    out.push(`${el.tagName.toLowerCase()} | id:${el.id} | aria:${a} | text:${t.slice(0, 40)} | ${chain.join(' < ')}`);
+  }
+  return out;
+}
+
+/* Tampermonkey UI + runner. Concatenated after the shared modules by build-userscript.mjs. */
+(function () {
+  const KEY = 'ytshare_state';
+  const EDIT = /\/video\/([^/]+)\/edit/;
+  const load = () => { try { return JSON.parse(GM_getValue(KEY, 'null')); } catch { return null; } };
+  const store = s => GM_setValue(KEY, JSON.stringify(s));
+  const tabId = sessionStorage.getItem('ytshare_tab') || (sessionStorage.setItem('ytshare_tab', Math.random().toString(36).slice(2)), sessionStorage.getItem('ytshare_tab'));
+  let scanned = [];
+
+  // ---- runner: runs on every page load; the owner tab drives the queue ----
+  async function tick() {
+    const s = load();
+    if (!s || !s.running || s.ownerTab !== tabId) return;
+    const item = nextPending(s);
+    if (!item) { store({ ...s, running: false }); return; }
+    const m = location.pathname.match(EDIT);
+    if (!m || m[1] !== item.id) { location.href = `https://studio.youtube.com/video/${item.id}/edit`; return; }
+    let result;
+    try { result = await shareVideo(s.emails, s.dryRun); }
+    catch (e) { result = { status: 'failed', reason: String(e && e.message || e) }; }
+    const cur = load();
+    if (!cur || cur.runId !== s.runId) return;
+    const after = markItem(cur, item.id, result.status, result.reason);
+    store(after);
+    if (!after.running) return;
+    const next = nextPending(after);
+    if (!next) { store({ ...after, running: false }); return; }
+    await sleep(3000 + Math.random() * 3000);
+    if (load()?.running) location.href = `https://studio.youtube.com/video/${next.id}/edit`;
+  }
+
+  // ---- panel (shadow DOM so Studio styles don't leak in) ----
+  const host = document.createElement('div');
+  host.id = 'ytshare-panel-host';
+  host.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483647;';
+  const root = host.attachShadow({ mode: 'open' });
+  root.innerHTML = `
+    <style>
+      .p{width:340px;background:#fff;color:#111;font:12px system-ui,sans-serif;border:1px solid #888;border-radius:8px;padding:8px;box-shadow:0 2px 10px #0004}
+      textarea{width:100%;height:56px;box-sizing:border-box} button{margin:2px 2px 2px 0}
+      .box{max-height:110px;overflow:auto;border:1px solid #ccc;margin:4px 0;padding:2px;white-space:pre-wrap}
+      .err{color:#b00020}.done{color:#137333}.failed{color:#b00020}.skipped{color:#8a6d00}.hide{display:none}
+    </style>
+    <div class="p"><b>YT Private Share</b> <button id="tg">–</button>
+      <div id="body">
+        <textarea id="emails" placeholder="emails, comma / space / newline separated (max 50)"></textarea>
+        <div class="err" id="err"></div>
+        <button id="scan">Scan (on Content page)</button>
+        <label><input type="checkbox" id="dry" checked> Dry run</label>
+        <div class="box" id="videos"></div>
+        <button id="start">Start</button><button id="pause">Pause</button><button id="resume">Resume</button><button id="stop">Stop</button>
+        <button id="diag">Diagnose</button>
+        <div class="box" id="dg" style="display:none;user-select:all"></div>
+        <div id="sum"></div><div class="box" id="log"></div>
+      </div></div>`;
+  const $ = id => root.getElementById(id);
+  const mount = () => document.documentElement.append(host);
+
+  function refreshStart() {
+    const { error } = parseEmails($('emails').value);
+    $('err').textContent = $('emails').value.trim() && error ? error : '';
+    const s = load();
+    $('start').disabled = !!error || !root.querySelectorAll('#videos input:checked').length || !!(s && s.running);
+  }
+  $('emails').addEventListener('input', () => { GM_setValue('ytshare_emails', $('emails').value); refreshStart(); });
+  $('tg').onclick = () => $('body').classList.toggle('hide');
+
+  $('scan').onclick = async () => {
+    $('videos').textContent = 'Scanning…';
+    const r = await scanPrivateVideos();
+    if (!r.ok) { $('videos').textContent = r.error; return; }
+    scanned = r.videos;
+    $('videos').replaceChildren();
+    if (!scanned.length) { $('videos').textContent = 'No private videos found'; refreshStart(); return; }
+    for (const v of scanned) {
+      const l = document.createElement('label'); l.style.display = 'block';
+      const c = document.createElement('input'); c.type = 'checkbox'; c.checked = true; c.value = v.id; c.onchange = refreshStart;
+      l.append(c, ' ' + v.title); $('videos').append(l);
+    }
+    refreshStart();
+  };
+
+  $('start').onclick = () => {
+    const { emails, error } = parseEmails($('emails').value);
+    if (error) return;
+    const ids = new Set([...root.querySelectorAll('#videos input:checked')].map(c => c.value));
+    const s = { ...createState(emails, scanned.filter(v => ids.has(v.id)), $('dry').checked),
+      running: true, runId: String(Date.now()), ownerTab: tabId };
+    store(s); tick();
+  };
+  $('pause').onclick = () => { const s = load(); if (s) store({ ...s, running: false }); };
+  $('resume').onclick = () => { const s = load(); if (s) { store({ ...s, running: true, ownerTab: tabId }); tick(); } };
+  $('stop').onclick = () => {
+    const s = load(); if (!s) return;
+    let n = { ...s, running: false };
+    for (const i of n.items) if (i.status === 'pending') n = markItem(n, i.id, 'skipped', 'stopped');
+    store(n);
+  };
+  $('diag').onclick = () => {
+    const lines = diagnose();
+    $('dg').style.display = 'block';
+    $('dg').textContent = lines.length ? lines.join('\n') : 'No visibility-like elements found on this page';
+    console.log(lines.join('\n'));
+  };
+
+  function render() {
+    const s = load();
+    refreshStart();
+    if (!s) return;
+    const t = summary(s);
+    $('sum').textContent = `${s.running ? 'Running' : 'Idle'} — done ${t.done}, skipped ${t.skipped}, failed ${t.failed}, pending ${t.pending}${s.dryRun ? ' (dry run)' : ''}`;
+    $('log').replaceChildren(...s.items.map(i => {
+      const d = document.createElement('div'); d.className = i.status;
+      d.textContent = `${i.status}: ${i.title}${i.reason ? ' — ' + i.reason : ''}`; return d;
+    }));
+  }
+
+  mount();
+  $('emails').value = GM_getValue('ytshare_emails', '');
+  render();
+  setInterval(() => { if (!document.documentElement.contains(host)) mount(); render(); }, 1000);
+  tick();
+})();

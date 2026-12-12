@@ -19,7 +19,7 @@ export async function waitFor(fn, timeoutMs = 10000, intervalMs = 200) {
 export function deepQueryAll(selector, root = document) {
   const out = [...root.querySelectorAll(selector)];
   for (const el of root.querySelectorAll('*')) {
-    if (el.shadowRoot) out.push(...deepQueryAll(selector, el.shadowRoot));
+    if (el.shadowRoot && el.id !== 'ytshare-panel-host') out.push(...deepQueryAll(selector, el.shadowRoot));
   }
   return out;
 }
@@ -55,7 +55,9 @@ export function findNextPageButton() {
 // ---- Video edit page ----
 export function findVisibilityButton() {
   return deepQueryAll('ytcp-video-metadata-visibility #select-button, ytcp-video-metadata-visibility ytcp-icon-button, ytcp-video-metadata-visibility')
-    .find(visible) || findByText('button, ytcp-button, [role="button"]', /visibility/i);
+    .find(visible)
+    || findByText('button, ytcp-button, ytcp-dropdown-trigger, [role="button"]', /visibility/i)
+    || findByText('ytcp-dropdown-trigger, ytcp-icon-button, button, [role="button"]', /^(private|public|unlisted)$/i);
 }
 
 export function findPrivateRadio() {

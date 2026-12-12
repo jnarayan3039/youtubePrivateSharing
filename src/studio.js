@@ -1,0 +1,83 @@
+// Studio automation shared by the Chrome extension and the Tampermonkey bundle.
+import { sleep, waitFor, deepQueryAll, findVideoRows, rowInfo, findNextPageButton, findVisibilityButton, findPrivateRadio, radioChecked, findSharePrivatelyButton, findShareEmailInput, readInvitedEmails, findSaveButton, findCancelButton, findSavedIndicator } from './selectors.js';
+import { missingEmails } from './emails.js';
+
+export async function scanPrivateVideos() {
+  const seen = new Map();
+  for (let page = 0; page < 200; page++) {
+    const rows = await waitFor(() => findVideoRows().length, 15000);
+    if (!rows) return { ok: false, error: 'No video list found. Open Studio > Content first.' };
+    const firstId = rowInfo(findVideoRows()[0]).id;
+    for (const row of findVideoRows()) {
+      const info = rowInfo(row);
+      if (info.id && /^private$/i.test(info.visibility)) seen.set(info.id, { id: info.id, title: info.title });
+    }
+    const next = findNextPageButton();
+    if (!next || next.hasAttribute('disabled') || next.getAttribute('aria-disabled') === 'true') break;
+    next.click();
+    const moved = await waitFor(() => {
+      const r = findVideoRows()[0];
+      return r && rowInfo(r).id !== firstId;
+    }, 10000);
+    if (!moved) return { ok: false, error: 'Page did not advance while scanning' };
+  }
+  return { ok: true, videos: [...seen.values()] };
+}
+
+async function closeDialog() {
+  const c = findCancelButton();
+  if (c) c.click();
+  await sleep(500);
+}
+
+export async function shareVideo(emails, dryRun) {
+  const vis = await waitFor(findVisibilityButton, 15000);
+  if (!vis) return { status: 'failed', reason: 'Visibility control not found' };
+  vis.click();
+  const radio = await waitFor(findPrivateRadio, 8000);
+  if (!radio) return { status: 'failed', reason: 'Visibility dialog not found' };
+  if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
+  const shareBtn = findSharePrivatelyButton();
+  if (!shareBtn) { await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
+  shareBtn.click();
+  const input = await waitFor(findShareEmailInput, 8000);
+  if (!input) { await closeDialog(); return { status: 'failed', reason: 'Email input not found' }; }
+  const todo = missingEmails(readInvitedEmails(), emails);
+  if (todo.length === 0) { await closeDialog(); await closeDialog(); return { status: 'done', reason: 'already shared' }; }
+  for (const e of todo) {
+    input.focus();
+    input.value = e;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+    await sleep(300);
+  }
+  const still = missingEmails(readInvitedEmails(), emails);
+  if (still.length) { await closeDialog(); return { status: 'failed', reason: `could not add: ${still.join(', ')}` }; }
+  if (dryRun) { await closeDialog(); await closeDialog(); await closeDialog(); return { status: 'done', reason: 'dry run' }; }
+  for (let i = 0; i < 2; i++) { // inner dialog Done, then outer Save
+    const b = findSaveButton();
+    if (!b) return { status: 'failed', reason: 'Save button not found' };
+    b.click();
+    await sleep(1200);
+  }
+  const saved = await waitFor(findSavedIndicator, 15000);
+  if (!saved) { await closeDialog(); return { status: 'failed', reason: 'could not confirm save' }; }
+  return { status: 'done' };
+}
+
+// Lists elements that look like visibility controls so selectors can be fixed from real markup.
+export function diagnose() {
+  const out = [];
+  const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
+  for (const el of deepQueryAll('*')) {
+    const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    const a = el.getAttribute('aria-label') || '';
+    if (!(re.test(a) || (el.children.length === 0 && re.test(t)))) continue;
+    const chain = []; let n = el;
+    for (let i = 0; i < 5 && n; i++, n = n.parentElement || (n.getRootNode && n.getRootNode().host)) {
+      chain.push(n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (n.getAttribute && n.getAttribute('role') ? `[role=${n.getAttribute('role')}]` : ''));
+    }
+    out.push(`${el.tagName.toLowerCase()} | id:${el.id} | aria:${a} | text:${t.slice(0, 40)} | ${chain.join(' < ')}`);
+  }
+  return out;
+}
