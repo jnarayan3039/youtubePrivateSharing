@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { width: 380px; font: 13px system-ui, sans-serif; margin: 12px; }
+  textarea { width: 100%; height: 70px; box-sizing: border-box; }
+  .err { color: #b00020; min-height: 1.2em; }
+  #videos { max-height: 140px; overflow: auto; border: 1px solid #ccc; padding: 4px; margin: 6px 0; }
+  #log { max-height: 140px; overflow: auto; font-size: 12px; }
+  button { margin: 2px 2px 2px 0; }
+  .done { color: #137333; } .failed { color: #b00020; } .skipped { color: #8a6d00; }
+</style>
+<h3 style="margin:0 0 6px">YouTube Private Share</h3>
+<label>Emails (comma, space or newline separated; max 50)</label>
+<textarea id="emails"></textarea>
+<div class="err" id="err"></div>
+<button id="scan">Scan private videos</button>
+<label><input type="checkbox" id="dry" checked> Dry run (don't save)</label>
+<div id="videos"></div>
+<button id="start" disabled>Start</button>
+<button id="pause">Pause</button>
+<button id="resume">Resume</button>
+<button id="stop">Stop</button>
+<div id="summary"></div>
+<div id="log"></div>
+<script type="module" src="popup.js"></script>

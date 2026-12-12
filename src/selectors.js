@@ -1,0 +1,98 @@
+// ALL YouTube Studio DOM knowledge lives here.
+// STATUS: UNVERIFIED against live Studio (written without access to a logged-in session).
+// Verify with the console helper in content.js: `__ytShareDebug()` on a Studio page.
+// Strategy: prefer visible text / aria-labels, fall back to Studio custom-element names.
+
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+export async function waitFor(fn, timeoutMs = 10000, intervalMs = 200) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const v = fn();
+    if (v) return v;
+    await sleep(intervalMs);
+  }
+  return null;
+}
+
+// querySelectorAll that also descends into open shadow roots.
+export function deepQueryAll(selector, root = document) {
+  const out = [...root.querySelectorAll(selector)];
+  for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) out.push(...deepQueryAll(selector, el.shadowRoot));
+  }
+  return out;
+}
+
+const visible = el => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+const text = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
+const label = el => `${el.getAttribute?.('aria-label') || ''} ${text(el)}`.trim();
+
+export function findByText(selector, re, root = document) {
+  return deepQueryAll(selector, root).find(el => visible(el) && re.test(label(el))) || null;
+}
+
+// ---- Content (video list) page ----
+export function findVideoRows() {
+  return deepQueryAll('ytcp-video-row');
+}
+
+export function rowInfo(row) {
+  const link = row.querySelector('a[href*="/video/"]');
+  const m = link && link.getAttribute('href').match(/\/video\/([^/]+)/);
+  const vis = row.querySelector('.tablecell-visibility, [class*="visibility"]');
+  return {
+    id: m ? m[1] : null,
+    title: link ? (link.getAttribute('title') || text(link)) : '',
+    visibility: vis ? text(vis) : '',
+  };
+}
+
+export function findNextPageButton() {
+  return deepQueryAll('#navigate-after, [aria-label="Next page"]').find(visible) || null;
+}
+
+// ---- Video edit page ----
+export function findVisibilityButton() {
+  return deepQueryAll('ytcp-video-metadata-visibility #select-button, ytcp-video-metadata-visibility ytcp-icon-button, ytcp-video-metadata-visibility')
+    .find(visible) || findByText('button, ytcp-button, [role="button"]', /visibility/i);
+}
+
+export function findPrivateRadio() {
+  return deepQueryAll('tp-yt-paper-radio-button[name="PRIVATE"]')[0]
+    || findByText('tp-yt-paper-radio-button, [role="radio"]', /^private\b/i);
+}
+
+export const radioChecked = el =>
+  !!el && (el.hasAttribute('checked') || el.getAttribute('aria-checked') === 'true');
+
+export function findSharePrivatelyButton() {
+  return findByText('button, ytcp-button, a, [role="button"]', /share privately/i);
+}
+
+export function findShareEmailInput() {
+  return deepQueryAll('input').find(i => visible(i) && /add people|email|invite|name or email/i
+    .test(`${i.getAttribute('aria-label') || ''} ${i.placeholder || ''}`)) || null;
+}
+
+export function readInvitedEmails() {
+  const dialog = deepQueryAll('ytcp-dialog, tp-yt-paper-dialog').filter(visible).pop();
+  const found = (dialog ? text(dialog) : '').match(/[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+/g) || [];
+  return [...new Set(found.map(e => e.toLowerCase()))];
+}
+
+export function findSaveButton() {
+  return deepQueryAll('ytcp-button, button, [role="button"]')
+    .filter(el => visible(el) && /^(save|done)$/i.test(text(el))).pop() || null;
+}
+
+export function findCancelButton() {
+  return findByText('ytcp-button, button, [role="button"]', /^(cancel|close)$/i);
+}
+
+// True once Studio confirms the save: a "Changes saved"/"Video updated" toast, or the page Save button is gone/disabled.
+export function findSavedIndicator() {
+  if (deepQueryAll('ytcp-toast, tp-yt-paper-toast, #toast').some(t => visible(t) && /saved|updated/i.test(text(t)))) return true;
+  const b = findSaveButton();
+  return !b || b.hasAttribute('disabled') || b.getAttribute('aria-disabled') === 'true';
+}
