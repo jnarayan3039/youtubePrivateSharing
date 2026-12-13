@@ -28,3 +28,8 @@ export function summary(state) {
   for (const i of state.items) out[i.status]++;
   return out;
 }
+
+// A selector/page-structure failure will repeat on every video, so the run should pause.
+export function isStructuralFailure(result) {
+  return result.status === 'failed' && /not found/i.test(result.reason || '');
+}

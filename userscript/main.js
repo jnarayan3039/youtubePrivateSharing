@@ -22,6 +22,9 @@
     const cur = load();
     if (!cur || cur.runId !== s.runId) return;
     const after = markItem(cur, item.id, result.status, result.reason);
+    const diag = takeLastDiag();
+    if (diag) GM_setValue('ytshare_diag', diag.join('\n'));
+    if (isStructuralFailure(result)) { store({ ...after, running: false }); return; }
     store(after);
     if (!after.running) return;
     const next = nextPending(after);
@@ -91,6 +94,7 @@
     const ids = new Set([...root.querySelectorAll('#videos input:checked')].map(c => c.value));
     const s = { ...createState(emails, scanned.filter(v => ids.has(v.id)), $('dry').checked),
       running: true, runId: String(Date.now()), ownerTab: tabId };
+    GM_setValue('ytshare_diag', '');
     store(s); tick();
   };
   $('pause').onclick = () => { const s = load(); if (s) store({ ...s, running: false }); };
@@ -103,14 +107,15 @@
   };
   $('diag').onclick = () => {
     const lines = diagnose();
-    $('dg').style.display = 'block';
-    $('dg').textContent = lines.length ? lines.join('\n') : 'No visibility-like elements found on this page';
+    GM_setValue('ytshare_diag', lines.join('\n') || 'No visibility-like elements found on this page');
     console.log(lines.join('\n'));
   };
 
   function render() {
     const s = load();
     refreshStart();
+    const dump = GM_getValue('ytshare_diag', '');
+    if (dump) { $('dg').style.display = 'block'; $('dg').textContent = 'Page dump from last failure:\n' + dump; }
     if (!s) return;
     const t = summary(s);
     $('sum').textContent = `${s.running ? 'Running' : 'Idle'} — done ${t.done}, skipped ${t.skipped}, failed ${t.failed}, pending ${t.pending}${s.dryRun ? ' (dry run)' : ''}`;

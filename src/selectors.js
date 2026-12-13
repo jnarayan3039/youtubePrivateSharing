@@ -61,12 +61,15 @@ export function findVisibilityButton() {
 }
 
 export function findPrivateRadio() {
-  return deepQueryAll('tp-yt-paper-radio-button[name="PRIVATE"]')[0]
-    || findByText('tp-yt-paper-radio-button, [role="radio"]', /^private\b/i);
+  return deepQueryAll('tp-yt-paper-radio-button[name="PRIVATE"]').find(visible)
+    || findByText('tp-yt-paper-radio-button, ytcp-radio-button, [role="radio"], label', /^private\b/i)
+    || deepQueryAll('input[type="radio"]').find(r => visible(r) && /private/i.test(`${r.value} ${r.name} ${r.getAttribute('aria-label') || ''}`))
+    || deepQueryAll('ytcp-dialog *, tp-yt-paper-dialog *').find(el => visible(el) && el.children.length === 0 && /^private$/i.test(text(el)))
+    || null;
 }
 
-export const radioChecked = el =>
-  !!el && (el.hasAttribute('checked') || el.getAttribute('aria-checked') === 'true');
+export const radioChecked = el => !!el && (el.checked === true || el.hasAttribute('checked')
+  || el.getAttribute('aria-checked') === 'true' || !!el.closest?.('[aria-checked="true"],[checked]'));
 
 export function findSharePrivatelyButton() {
   return findByText('button, ytcp-button, a, [role="button"]', /share privately/i);

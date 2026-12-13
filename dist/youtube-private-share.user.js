@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Private Share
 // @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
-// @version      0.2.2
+// @version      0.2.3
 // @description  Share your Private YouTube videos with a list of emails via YouTube Studio
 // @match        https://studio.youtube.com/*
 // @run-at       document-idle
@@ -58,6 +58,11 @@ function summary(state) {
   const out = { done: 0, skipped: 0, failed: 0, pending: 0 };
   for (const i of state.items) out[i.status]++;
   return out;
+}
+
+// A selector/page-structure failure will repeat on every video, so the run should pause.
+function isStructuralFailure(result) {
+  return result.status === 'failed' && /not found/i.test(result.reason || '');
 }
 
 // ALL YouTube Studio DOM knowledge lives here.
@@ -123,12 +128,15 @@ function findVisibilityButton() {
 }
 
 function findPrivateRadio() {
-  return deepQueryAll('tp-yt-paper-radio-button[name="PRIVATE"]')[0]
-    || findByText('tp-yt-paper-radio-button, [role="radio"]', /^private\b/i);
+  return deepQueryAll('tp-yt-paper-radio-button[name="PRIVATE"]').find(visible)
+    || findByText('tp-yt-paper-radio-button, ytcp-radio-button, [role="radio"], label', /^private\b/i)
+    || deepQueryAll('input[type="radio"]').find(r => visible(r) && /private/i.test(`${r.value} ${r.name} ${r.getAttribute('aria-label') || ''}`))
+    || deepQueryAll('ytcp-dialog *, tp-yt-paper-dialog *').find(el => visible(el) && el.children.length === 0 && /^private$/i.test(text(el)))
+    || null;
 }
 
-const radioChecked = el =>
-  !!el && (el.hasAttribute('checked') || el.getAttribute('aria-checked') === 'true');
+const radioChecked = el => !!el && (el.checked === true || el.hasAttribute('checked')
+  || el.getAttribute('aria-checked') === 'true' || !!el.closest?.('[aria-checked="true"],[checked]'));
 
 function findSharePrivatelyButton() {
   return findByText('button, ytcp-button, a, [role="button"]', /share privately/i);
@@ -164,6 +172,9 @@ function findSavedIndicator() {
 // Studio automation shared by the Chrome extension and the Tampermonkey bundle.
 
 
+let lastDiag = null;
+function takeLastDiag() { const d = lastDiag; lastDiag = null; return d; }
+
 async function scanPrivateVideos() {
   const seen = new Map();
   for (let page = 0; page < 200; page++) {
@@ -194,16 +205,16 @@ async function closeDialog() {
 
 async function shareVideo(emails, dryRun) {
   const vis = await waitFor(findVisibilityButton, 15000);
-  if (!vis) return { status: 'failed', reason: 'Visibility control not found' };
+  if (!vis) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility control not found' }; }
   vis.click();
   const radio = await waitFor(findPrivateRadio, 8000);
-  if (!radio) return { status: 'failed', reason: 'Visibility dialog not found' };
+  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
-  if (!shareBtn) { await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
+  if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
   shareBtn.click();
   const input = await waitFor(findShareEmailInput, 8000);
-  if (!input) { await closeDialog(); return { status: 'failed', reason: 'Email input not found' }; }
+  if (!input) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Email input not found' }; }
   const todo = missingEmails(readInvitedEmails(), emails);
   if (todo.length === 0) { await closeDialog(); await closeDialog(); return { status: 'done', reason: 'already shared' }; }
   for (const e of todo) {
@@ -277,6 +288,9 @@ function diagnose() {
     const cur = load();
     if (!cur || cur.runId !== s.runId) return;
     const after = markItem(cur, item.id, result.status, result.reason);
+    const diag = takeLastDiag();
+    if (diag) GM_setValue('ytshare_diag', diag.join('\n'));
+    if (isStructuralFailure(result)) { store({ ...after, running: false }); return; }
     store(after);
     if (!after.running) return;
     const next = nextPending(after);
@@ -346,6 +360,7 @@ function diagnose() {
     const ids = new Set([...root.querySelectorAll('#videos input:checked')].map(c => c.value));
     const s = { ...createState(emails, scanned.filter(v => ids.has(v.id)), $('dry').checked),
       running: true, runId: String(Date.now()), ownerTab: tabId };
+    GM_setValue('ytshare_diag', '');
     store(s); tick();
   };
   $('pause').onclick = () => { const s = load(); if (s) store({ ...s, running: false }); };
@@ -358,14 +373,15 @@ function diagnose() {
   };
   $('diag').onclick = () => {
     const lines = diagnose();
-    $('dg').style.display = 'block';
-    $('dg').textContent = lines.length ? lines.join('\n') : 'No visibility-like elements found on this page';
+    GM_setValue('ytshare_diag', lines.join('\n') || 'No visibility-like elements found on this page');
     console.log(lines.join('\n'));
   };
 
   function render() {
     const s = load();
     refreshStart();
+    const dump = GM_getValue('ytshare_diag', '');
+    if (dump) { $('dg').style.display = 'block'; $('dg').textContent = 'Page dump from last failure:\n' + dump; }
     if (!s) return;
     const t = summary(s);
     $('sum').textContent = `${s.running ? 'Running' : 'Idle'} — done ${t.done}, skipped ${t.skipped}, failed ${t.failed}, pending ${t.pending}${s.dryRun ? ' (dry run)' : ''}`;

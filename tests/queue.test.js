@@ -32,3 +32,12 @@ test('summary counts each status', () => {
   s = markItem(markItem(s, 'a', 'done'), 'b', 'skipped');
   assert.deepEqual(summary(s), { done: 1, skipped: 1, failed: 0, pending: 1 });
 });
+
+import { isStructuralFailure } from '../src/queue.js';
+
+test('isStructuralFailure flags "not found" failures only', () => {
+  assert.equal(isStructuralFailure({ status: 'failed', reason: 'Visibility dialog not found' }), true);
+  assert.equal(isStructuralFailure({ status: 'failed', reason: 'could not confirm save' }), false);
+  assert.equal(isStructuralFailure({ status: 'skipped', reason: 'not private' }), false);
+  assert.equal(isStructuralFailure({ status: 'done' }), false);
+});

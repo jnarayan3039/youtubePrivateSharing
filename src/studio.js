@@ -2,6 +2,9 @@
 import { sleep, waitFor, deepQueryAll, findVideoRows, rowInfo, findNextPageButton, findVisibilityButton, findPrivateRadio, radioChecked, findSharePrivatelyButton, findShareEmailInput, readInvitedEmails, findSaveButton, findCancelButton, findSavedIndicator } from './selectors.js';
 import { missingEmails } from './emails.js';
 
+let lastDiag = null;
+export function takeLastDiag() { const d = lastDiag; lastDiag = null; return d; }
+
 export async function scanPrivateVideos() {
   const seen = new Map();
   for (let page = 0; page < 200; page++) {
@@ -32,16 +35,16 @@ async function closeDialog() {
 
 export async function shareVideo(emails, dryRun) {
   const vis = await waitFor(findVisibilityButton, 15000);
-  if (!vis) return { status: 'failed', reason: 'Visibility control not found' };
+  if (!vis) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility control not found' }; }
   vis.click();
   const radio = await waitFor(findPrivateRadio, 8000);
-  if (!radio) return { status: 'failed', reason: 'Visibility dialog not found' };
+  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
-  if (!shareBtn) { await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
+  if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
   shareBtn.click();
   const input = await waitFor(findShareEmailInput, 8000);
-  if (!input) { await closeDialog(); return { status: 'failed', reason: 'Email input not found' }; }
+  if (!input) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Email input not found' }; }
   const todo = missingEmails(readInvitedEmails(), emails);
   if (todo.length === 0) { await closeDialog(); await closeDialog(); return { status: 'done', reason: 'already shared' }; }
   for (const e of todo) {
