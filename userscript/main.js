@@ -43,7 +43,7 @@
   const style = h('style', { textContent: `
       .p{width:340px;background:#fff;color:#111;font:12px system-ui,sans-serif;border:1px solid #888;border-radius:8px;padding:8px;box-shadow:0 2px 10px #0004}
       textarea{width:100%;height:56px;box-sizing:border-box} button{margin:2px 2px 2px 0}
-      .box{max-height:110px;overflow:auto;border:1px solid #ccc;margin:4px 0;padding:2px;white-space:pre-wrap}
+      .box{max-height:220px;overflow:auto;border:1px solid #ccc;margin:4px 0;padding:2px;white-space:pre-wrap}
       .err{color:#b00020}.done{color:#137333}.failed{color:#b00020}.skipped{color:#8a6d00}.hide{display:none}` });
   const dry = h('input', { id: 'dry', type: 'checkbox', checked: true });
   const body = h('div', { id: 'body' },

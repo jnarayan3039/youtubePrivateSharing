@@ -79,5 +79,14 @@ export function diagnose() {
     }
     out.push(`${el.tagName.toLowerCase()} | id:${el.id} | aria:${a} | text:${t.slice(0, 40)} | ${chain.join(' < ')}`);
   }
+  out.push('--- clickable elements ---');
+  const seen = new Set();
+  for (const el of deepQueryAll('button, ytcp-button, ytcp-dropdown-trigger, ytcp-icon-button, [role="button"], [role="tab"]')) {
+    if (!(el.offsetWidth || el.offsetHeight)) continue;
+    const t = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    const line = `${el.tagName.toLowerCase()} | id:${el.id} | aria:${(el.getAttribute('aria-label') || '').slice(0, 40)} | text:${t}`;
+    if (!seen.has(line)) { seen.add(line); out.push(line); }
+    if (seen.size >= 80) break;
+  }
   return out;
 }
