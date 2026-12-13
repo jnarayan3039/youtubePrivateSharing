@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Private Share
 // @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
-// @version      0.2.12
+// @version      0.2.13
 // @description  Share your Private YouTube videos with a list of emails via YouTube Studio
 // @match        https://studio.youtube.com/*
 // @run-at       document-idle
@@ -108,13 +108,28 @@ function findVideoRows() {
   return deepQueryAll('ytcp-video-row');
 }
 
+const DURATION = /^\d{1,2}(:\d{2}){1,2}$/;
+// The first /video/ link is the thumbnail, whose only text is the duration overlay.
+function rowTitle(row) {
+  const cands = [
+    ...row.querySelectorAll('#video-title, a#video-title, [id="video-title"]'),
+    ...row.querySelectorAll('a[href*="/video/"]'),
+  ];
+  for (const el of cands) {
+    const t = (el.getAttribute('title') || text(el) || el.getAttribute('aria-label') || '').trim();
+    if (t && !DURATION.test(t)) return t;
+  }
+  const img = row.querySelector('img[alt]');
+  return img && !DURATION.test(img.alt) ? img.alt.trim() : '';
+}
+
 function rowInfo(row) {
   const link = row.querySelector('a[href*="/video/"]');
   const m = link && link.getAttribute('href').match(/\/video\/([^/]+)/);
   const vis = row.querySelector('.tablecell-visibility, [class*="visibility"]');
   return {
     id: m ? m[1] : null,
-    title: link ? (link.getAttribute('title') || text(link)) : '',
+    title: rowTitle(row) || (m ? m[1] : ''),
     visibility: vis ? text(vis) : '',
   };
 }
@@ -274,7 +289,7 @@ async function shareVideo(emails, dryRun) {
     log.push(t.tagName.toLowerCase() + '#' + t.id + '=>' + r.tried.join(','));
     if (r.radio) { radio = r.radio; break; }
   }
-  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.12; ' + log.join(' | ') + ']' }; }
+  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.13; ' + log.join(' | ') + ']' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
   if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately / Edit button not found' }; }
@@ -315,7 +330,7 @@ async function shareVideo(emails, dryRun) {
 
 // Lists elements that look like visibility controls so selectors can be fixed from real markup.
 function diagnose() {
-  const out = ['build 0.2.12'];
+  const out = ['build 0.2.13'];
   const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
   for (const el of deepQueryAll('*')) {
     const t = (el.textContent || '').replace(/\s+/g, ' ').trim();

@@ -87,7 +87,7 @@ export async function shareVideo(emails, dryRun) {
     log.push(t.tagName.toLowerCase() + '#' + t.id + '=>' + r.tried.join(','));
     if (r.radio) { radio = r.radio; break; }
   }
-  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.12; ' + log.join(' | ') + ']' }; }
+  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.13; ' + log.join(' | ') + ']' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
   if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately / Edit button not found' }; }
@@ -128,7 +128,7 @@ export async function shareVideo(emails, dryRun) {
 
 // Lists elements that look like visibility controls so selectors can be fixed from real markup.
 export function diagnose() {
-  const out = ['build 0.2.12'];
+  const out = ['build 0.2.13'];
   const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
   for (const el of deepQueryAll('*')) {
     const t = (el.textContent || '').replace(/\s+/g, ' ').trim();

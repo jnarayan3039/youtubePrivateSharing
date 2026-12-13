@@ -41,13 +41,28 @@ export function findVideoRows() {
   return deepQueryAll('ytcp-video-row');
 }
 
+const DURATION = /^\d{1,2}(:\d{2}){1,2}$/;
+// The first /video/ link is the thumbnail, whose only text is the duration overlay.
+function rowTitle(row) {
+  const cands = [
+    ...row.querySelectorAll('#video-title, a#video-title, [id="video-title"]'),
+    ...row.querySelectorAll('a[href*="/video/"]'),
+  ];
+  for (const el of cands) {
+    const t = (el.getAttribute('title') || text(el) || el.getAttribute('aria-label') || '').trim();
+    if (t && !DURATION.test(t)) return t;
+  }
+  const img = row.querySelector('img[alt]');
+  return img && !DURATION.test(img.alt) ? img.alt.trim() : '';
+}
+
 export function rowInfo(row) {
   const link = row.querySelector('a[href*="/video/"]');
   const m = link && link.getAttribute('href').match(/\/video\/([^/]+)/);
   const vis = row.querySelector('.tablecell-visibility, [class*="visibility"]');
   return {
     id: m ? m[1] : null,
-    title: link ? (link.getAttribute('title') || text(link)) : '',
+    title: rowTitle(row) || (m ? m[1] : ''),
     visibility: vis ? text(vis) : '',
   };
 }
