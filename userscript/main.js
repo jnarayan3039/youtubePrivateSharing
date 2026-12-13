@@ -48,7 +48,9 @@
       textarea{width:100%;height:56px;box-sizing:border-box} button{margin:2px 2px 2px 0}
       .box{max-height:220px;overflow:auto;border:1px solid #ccc;margin:4px 0;padding:2px;white-space:pre-wrap}
       .err{color:#b00020}.done{color:#137333}.failed{color:#b00020}.skipped{color:#8a6d00}.hide{display:none}` });
-  const dry = h('input', { id: 'dry', type: 'checkbox', checked: true });
+  const dry = h('input', { id: 'dry', type: 'checkbox' });
+  dry.checked = GM_getValue('ytshare_dry', true);
+  dry.addEventListener('change', () => GM_setValue('ytshare_dry', dry.checked));
   const body = h('div', { id: 'body' },
     h('textarea', { id: 'emails', placeholder: 'emails, comma / space / newline separated (max 50)' }),
     h('div', { id: 'err', class: 'err' }),
