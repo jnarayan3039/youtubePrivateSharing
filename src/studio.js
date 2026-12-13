@@ -27,6 +27,14 @@ export async function scanPrivateVideos() {
   return { ok: true, videos: [...seen.values()] };
 }
 
+// Studio's custom buttons often ignore a bare .click(); send the full pointer sequence.
+function realClick(el) {
+  const o = { bubbles: true, cancelable: true, composed: true, view: window };
+  for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, o) : new MouseEvent(t, o));
+  }
+}
+
 async function closeDialog() {
   const c = findCancelButton();
   if (c) c.click();
@@ -36,8 +44,14 @@ async function closeDialog() {
 export async function shareVideo(emails, dryRun) {
   const vis = await waitFor(findVisibilityButton, 15000);
   if (!vis) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility control not found' }; }
-  vis.click();
-  const radio = await waitFor(findPrivateRadio, 8000);
+  const targets = [vis, ...deepQueryAll('ytcp-video-metadata-visibility #container, #visibility-text, ytcp-video-metadata-visibility')]
+    .filter((t, i, a) => a.indexOf(t) === i);
+  let radio = null;
+  for (const t of targets) {
+    realClick(t);
+    radio = await waitFor(findPrivateRadio, 4000);
+    if (radio) break;
+  }
   if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
