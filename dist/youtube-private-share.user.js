@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Private Share
 // @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
-// @version      0.2.9
+// @version      0.2.10
 // @description  Share your Private YouTube videos with a list of emails via YouTube Studio
 // @match        https://studio.youtube.com/*
 // @run-at       document-idle
@@ -270,7 +270,7 @@ async function shareVideo(emails, dryRun) {
     log.push(t.tagName.toLowerCase() + '#' + t.id + '=>' + r.tried.join(','));
     if (r.radio) { radio = r.radio; break; }
   }
-  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.9; ' + log.join(' | ') + ']' }; }
+  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.10; ' + log.join(' | ') + ']' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
   if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately / Edit button not found' }; }
@@ -294,20 +294,24 @@ async function shareVideo(emails, dryRun) {
   const still = missingEmails(after, emails);
   if (still.length) { await closeDialog(); return { status: 'failed', reason: `could not add: ${still.join(', ')}` }; }
   if (dryRun) { await closeDialog(); await closeDialog(); await closeDialog(); return { status: 'done', reason: 'dry run' }; }
-  for (let i = 0; i < 2; i++) { // inner dialog Done, then outer Save
+  // Share dialog Done -> Visibility dialog Done -> page Save. Keep clicking the active
+  // Done/Save until the page Save is disabled or gone (at most 4 clicks).
+  let clicks = 0;
+  for (; clicks < 4; clicks++) {
     const b = findSaveButton();
-    if (!b) return { status: 'failed', reason: 'Save button not found' };
-    b.click();
-    await sleep(1200);
+    if (!b) { if (clicks === 0) return { status: 'failed', reason: 'Save button not found' }; break; }
+    if (b.hasAttribute('disabled') || b.getAttribute('aria-disabled') === 'true') break;
+    realClick(b);
+    await sleep(1500);
   }
   const saved = await waitFor(findSavedIndicator, 15000);
-  if (!saved) { await closeDialog(); return { status: 'failed', reason: 'could not confirm save' }; }
+  if (!saved) { await closeDialog(); return { status: 'failed', reason: `could not confirm save (clicked Done/Save ${clicks}x)` }; }
   return { status: 'done' };
 }
 
 // Lists elements that look like visibility controls so selectors can be fixed from real markup.
 function diagnose() {
-  const out = ['build 0.2.9'];
+  const out = ['build 0.2.10'];
   const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
   for (const el of deepQueryAll('*')) {
     const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
