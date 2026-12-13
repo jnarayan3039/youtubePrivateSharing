@@ -29,9 +29,13 @@ export async function scanPrivateVideos() {
 
 // Studio's custom buttons often ignore a bare .click(); send the full pointer sequence.
 function realClick(el) {
-  const o = { bubbles: true, cancelable: true, composed: true, view: window };
-  for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-    el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, o) : new MouseEvent(t, o));
+  const r = el.getBoundingClientRect();
+  const base = { bubbles: true, cancelable: true, composed: true, view: window, button: 0,
+    clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
+  const seq = [['pointerdown', 1], ['mousedown', 1], ['pointerup', 0], ['mouseup', 0], ['click', 0]];
+  for (const [t, buttons] of seq) {
+    const o = { ...base, buttons, detail: t === 'click' ? 1 : 0 };
+    el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, { ...o, pointerId: 1, isPrimary: true, pointerType: 'mouse' }) : new MouseEvent(t, o));
   }
 }
 
@@ -84,7 +88,7 @@ export async function shareVideo(emails, dryRun) {
 
 // Lists elements that look like visibility controls so selectors can be fixed from real markup.
 export function diagnose() {
-  const out = [];
+  const out = ['build 0.2.6'];
   const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
   for (const el of deepQueryAll('*')) {
     const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
