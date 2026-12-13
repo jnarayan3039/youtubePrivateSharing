@@ -77,9 +77,19 @@ export function findPrivateRadio() {
 export const radioChecked = el => !!el && (el.checked === true || el.hasAttribute('checked')
   || el.getAttribute('aria-checked') === 'true' || !!el.closest?.('[aria-checked="true"],[checked]'));
 
+// No invitees yet: a "Share privately" button. Invitees already present (user screenshot
+// 2026-12-13): "Privately shared with: N people" with an "Edit" button beneath it.
 export function findSharePrivatelyButton() {
-  return deepQueryAll('button[aria-label="Share privately"]').find(visible)
+  const direct = deepQueryAll('button[aria-label="Share privately"]').find(visible)
     || findByText('button, ytcp-button, a, [role="button"]', /share privately/i);
+  if (direct) return direct;
+  const note = deepQueryAll('*').find(el => visible(el) && el.children.length === 0 && /privately shared with/i.test(text(el)));
+  for (let n = note, i = 0; n && i < 6; i++, n = n.parentElement || n.getRootNode?.().host) {
+    const edit = deepQueryAll('button, ytcp-button, [role="button"]', n)
+      .find(b => visible(b) && /^edit$/i.test(text(b) || b.getAttribute('aria-label') || ''));
+    if (edit) return edit;
+  }
+  return null;
 }
 
 export function findShareEmailInput() {

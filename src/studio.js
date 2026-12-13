@@ -1,6 +1,6 @@
 // Studio automation shared by the Chrome extension and the Tampermonkey bundle.
 import { sleep, waitFor, deepQueryAll, findVideoRows, rowInfo, findNextPageButton, findVisibilityButton, findPrivateRadio, radioChecked, findSharePrivatelyButton, findShareEmailInput, readInvitedEmails, findSaveButton, findCancelButton, findSavedIndicator } from './selectors.js';
-import { missingEmails } from './emails.js';
+import { missingEmails, MAX_EMAILS } from './emails.js';
 
 let lastDiag = null;
 export function takeLastDiag() { const d = lastDiag; lastDiag = null; return d; }
@@ -83,15 +83,16 @@ export async function shareVideo(emails, dryRun) {
     log.push(t.tagName.toLowerCase() + '#' + t.id + '=>' + r.tried.join(','));
     if (r.radio) { radio = r.radio; break; }
   }
-  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.8; ' + log.join(' | ') + ']' }; }
+  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.9; ' + log.join(' | ') + ']' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
-  if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
+  if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately / Edit button not found' }; }
   shareBtn.click();
   const input = await waitFor(findShareEmailInput, 8000);
   if (!input) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Email input not found' }; }
   const before = readInvitedEmails(); // people already invited; must all survive
   const todo = missingEmails(before, emails);
+  if (before.length + todo.length > MAX_EMAILS) { await closeDialog(); await closeDialog(); return { status: 'failed', reason: `would exceed ${MAX_EMAILS} invitees (${before.length} already + ${todo.length} new)` }; }
   if (todo.length === 0) { await closeDialog(); await closeDialog(); return { status: 'done', reason: 'already shared' }; }
   for (const e of todo) {
     input.focus();
@@ -119,7 +120,7 @@ export async function shareVideo(emails, dryRun) {
 
 // Lists elements that look like visibility controls so selectors can be fixed from real markup.
 export function diagnose() {
-  const out = ['build 0.2.8'];
+  const out = ['build 0.2.9'];
   const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
   for (const el of deepQueryAll('*')) {
     const t = (el.textContent || '').replace(/\s+/g, ' ').trim();

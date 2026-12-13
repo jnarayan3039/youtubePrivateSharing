@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Private Share
 // @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
-// @version      0.2.8
+// @version      0.2.9
 // @description  Share your Private YouTube videos with a list of emails via YouTube Studio
 // @match        https://studio.youtube.com/*
 // @run-at       document-idle
@@ -144,9 +144,19 @@ function findPrivateRadio() {
 const radioChecked = el => !!el && (el.checked === true || el.hasAttribute('checked')
   || el.getAttribute('aria-checked') === 'true' || !!el.closest?.('[aria-checked="true"],[checked]'));
 
+// No invitees yet: a "Share privately" button. Invitees already present (user screenshot
+// 2026-12-13): "Privately shared with: N people" with an "Edit" button beneath it.
 function findSharePrivatelyButton() {
-  return deepQueryAll('button[aria-label="Share privately"]').find(visible)
+  const direct = deepQueryAll('button[aria-label="Share privately"]').find(visible)
     || findByText('button, ytcp-button, a, [role="button"]', /share privately/i);
+  if (direct) return direct;
+  const note = deepQueryAll('*').find(el => visible(el) && el.children.length === 0 && /privately shared with/i.test(text(el)));
+  for (let n = note, i = 0; n && i < 6; i++, n = n.parentElement || n.getRootNode?.().host) {
+    const edit = deepQueryAll('button, ytcp-button, [role="button"]', n)
+      .find(b => visible(b) && /^edit$/i.test(text(b) || b.getAttribute('aria-label') || ''));
+    if (edit) return edit;
+  }
+  return null;
 }
 
 function findShareEmailInput() {
@@ -260,15 +270,16 @@ async function shareVideo(emails, dryRun) {
     log.push(t.tagName.toLowerCase() + '#' + t.id + '=>' + r.tried.join(','));
     if (r.radio) { radio = r.radio; break; }
   }
-  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.8; ' + log.join(' | ') + ']' }; }
+  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.9; ' + log.join(' | ') + ']' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
-  if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
+  if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately / Edit button not found' }; }
   shareBtn.click();
   const input = await waitFor(findShareEmailInput, 8000);
   if (!input) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Email input not found' }; }
   const before = readInvitedEmails(); // people already invited; must all survive
   const todo = missingEmails(before, emails);
+  if (before.length + todo.length > MAX_EMAILS) { await closeDialog(); await closeDialog(); return { status: 'failed', reason: `would exceed ${MAX_EMAILS} invitees (${before.length} already + ${todo.length} new)` }; }
   if (todo.length === 0) { await closeDialog(); await closeDialog(); return { status: 'done', reason: 'already shared' }; }
   for (const e of todo) {
     input.focus();
@@ -296,7 +307,7 @@ async function shareVideo(emails, dryRun) {
 
 // Lists elements that look like visibility controls so selectors can be fixed from real markup.
 function diagnose() {
-  const out = ['build 0.2.8'];
+  const out = ['build 0.2.9'];
   const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
   for (const el of deepQueryAll('*')) {
     const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
