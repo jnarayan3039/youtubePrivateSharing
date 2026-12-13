@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Private Share
 // @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
-// @version      0.2.0
+// @version      0.2.1
 // @description  Share your Private YouTube videos with a list of emails via YouTube Studio
 // @match        https://studio.youtube.com/*
 // @run-at       document-idle
@@ -246,6 +246,7 @@ function diagnose() {
 
 /* Tampermonkey UI + runner. Concatenated after the shared modules by build-userscript.mjs. */
 (function () {
+  console.log('[ytshare] userscript loaded');
   const KEY = 'ytshare_state';
   const EDIT = /\/video\/([^/]+)\/edit/;
   const load = () => { try { return JSON.parse(GM_getValue(KEY, 'null')); } catch { return null; } };
@@ -280,25 +281,29 @@ function diagnose() {
   host.id = 'ytshare-panel-host';
   host.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483647;';
   const root = host.attachShadow({ mode: 'open' });
-  root.innerHTML = `
-    <style>
+  const h = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) { if (k === 'style') e.style.cssText = v; else if (k === 'class') e.className = v; else e[k] = v; }
+    e.append(...kids); return e;
+  };
+  const style = h('style', { textContent: `
       .p{width:340px;background:#fff;color:#111;font:12px system-ui,sans-serif;border:1px solid #888;border-radius:8px;padding:8px;box-shadow:0 2px 10px #0004}
       textarea{width:100%;height:56px;box-sizing:border-box} button{margin:2px 2px 2px 0}
       .box{max-height:110px;overflow:auto;border:1px solid #ccc;margin:4px 0;padding:2px;white-space:pre-wrap}
-      .err{color:#b00020}.done{color:#137333}.failed{color:#b00020}.skipped{color:#8a6d00}.hide{display:none}
-    </style>
-    <div class="p"><b>YT Private Share</b> <button id="tg">–</button>
-      <div id="body">
-        <textarea id="emails" placeholder="emails, comma / space / newline separated (max 50)"></textarea>
-        <div class="err" id="err"></div>
-        <button id="scan">Scan (on Content page)</button>
-        <label><input type="checkbox" id="dry" checked> Dry run</label>
-        <div class="box" id="videos"></div>
-        <button id="start">Start</button><button id="pause">Pause</button><button id="resume">Resume</button><button id="stop">Stop</button>
-        <button id="diag">Diagnose</button>
-        <div class="box" id="dg" style="display:none;user-select:all"></div>
-        <div id="sum"></div><div class="box" id="log"></div>
-      </div></div>`;
+      .err{color:#b00020}.done{color:#137333}.failed{color:#b00020}.skipped{color:#8a6d00}.hide{display:none}` });
+  const dry = h('input', { id: 'dry', type: 'checkbox', checked: true });
+  const body = h('div', { id: 'body' },
+    h('textarea', { id: 'emails', placeholder: 'emails, comma / space / newline separated (max 50)' }),
+    h('div', { id: 'err', class: 'err' }),
+    h('button', { id: 'scan', textContent: 'Scan (on Content page)' }),
+    h('label', {}, dry, ' Dry run'),
+    h('div', { id: 'videos', class: 'box' }),
+    h('button', { id: 'start', textContent: 'Start' }), h('button', { id: 'pause', textContent: 'Pause' }),
+    h('button', { id: 'resume', textContent: 'Resume' }), h('button', { id: 'stop', textContent: 'Stop' }),
+    h('button', { id: 'diag', textContent: 'Diagnose' }),
+    h('div', { id: 'dg', class: 'box', style: 'display:none;user-select:all' }),
+    h('div', { id: 'sum' }), h('div', { id: 'log', class: 'box' }));
+  root.append(style, h('div', { class: 'p' }, h('b', { textContent: 'YT Private Share ' }), h('button', { id: 'tg', textContent: '–' }), body));
   const $ = id => root.getElementById(id);
   const mount = () => document.documentElement.append(host);
 

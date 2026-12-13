@@ -10,7 +10,7 @@ const strip = src => src.replace(/^import .*;\s*$/gm, '').replace(/^export (asyn
 const HEADER = `// ==UserScript==
 // @name         YouTube Private Share
 // @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
-// @version      0.2.0
+// @version      0.2.1
 // @description  Share your Private YouTube videos with a list of emails via YouTube Studio
 // @match        https://studio.youtube.com/*
 // @run-at       document-idle

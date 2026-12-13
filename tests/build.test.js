@@ -22,3 +22,7 @@ test('bundle contains the tested pure logic', () => {
   for (const fn of ['parseEmails', 'missingEmails', 'nextPending', 'markItem', 'shareVideo', 'scanPrivateVideos', 'diagnose'])
     assert.match(out, new RegExp(`function ${fn}\\b`));
 });
+
+test('bundle avoids innerHTML (YouTube enforces Trusted Types)', () => {
+  assert.doesNotMatch(buildUserscript(), /\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=/);
+});
