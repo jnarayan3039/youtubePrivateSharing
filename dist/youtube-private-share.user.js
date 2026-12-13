@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Private Share
 // @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
-// @version      0.2.3
+// @version      0.2.4
 // @description  Share your Private YouTube videos with a list of emails via YouTube Studio
 // @match        https://studio.youtube.com/*
 // @run-at       document-idle
@@ -66,7 +66,11 @@ function isStructuralFailure(result) {
 }
 
 // ALL YouTube Studio DOM knowledge lives here.
-// STATUS: UNVERIFIED against live Studio (written without access to a logged-in session).
+// STATUS: partly VERIFIED against live Studio markup (user dump, 2026-12-13):
+//   visibility button  = ytcp-icon-button#select-button[aria-label="Edit video visibility status"] in ytcp-video-metadata-visibility
+//   radios             = tp-yt-paper-radio-group#privacy-radios > tp-yt-paper-radio-button#private-radio-button
+//   share privately    = button[aria-label="Share privately"]
+// Still UNVERIFIED: email input, invitee chips, Save/Done buttons, saved toast.
 // Verify with the console helper in content.js: `__ytShareDebug()` on a Studio page.
 // Strategy: prefer visible text / aria-labels, fall back to Studio custom-element names.
 
@@ -121,15 +125,17 @@ function findNextPageButton() {
 
 // ---- Video edit page ----
 function findVisibilityButton() {
-  return deepQueryAll('ytcp-video-metadata-visibility #select-button, ytcp-video-metadata-visibility ytcp-icon-button, ytcp-video-metadata-visibility')
+  return deepQueryAll('[aria-label="Edit video visibility status"]').find(visible)
+    || deepQueryAll('ytcp-video-metadata-visibility #select-button, ytcp-video-metadata-visibility ytcp-icon-button, ytcp-video-metadata-visibility')
     .find(visible)
     || findByText('button, ytcp-button, ytcp-dropdown-trigger, [role="button"]', /visibility/i)
     || findByText('ytcp-dropdown-trigger, ytcp-icon-button, button, [role="button"]', /^(private|public|unlisted)$/i);
 }
 
 function findPrivateRadio() {
-  return deepQueryAll('tp-yt-paper-radio-button[name="PRIVATE"]').find(visible)
-    || findByText('tp-yt-paper-radio-button, ytcp-radio-button, [role="radio"], label', /^private\b/i)
+  return deepQueryAll('#private-radio-button').find(visible)
+    || deepQueryAll('tp-yt-paper-radio-button[name="PRIVATE"]').find(visible)
+    || findByText('tp-yt-paper-radio-button, ytcp-radio-button, [role="radio"], label', /^private/i)
     || deepQueryAll('input[type="radio"]').find(r => visible(r) && /private/i.test(`${r.value} ${r.name} ${r.getAttribute('aria-label') || ''}`))
     || deepQueryAll('ytcp-dialog *, tp-yt-paper-dialog *').find(el => visible(el) && el.children.length === 0 && /^private$/i.test(text(el)))
     || null;
@@ -139,7 +145,8 @@ const radioChecked = el => !!el && (el.checked === true || el.hasAttribute('chec
   || el.getAttribute('aria-checked') === 'true' || !!el.closest?.('[aria-checked="true"],[checked]'));
 
 function findSharePrivatelyButton() {
-  return findByText('button, ytcp-button, a, [role="button"]', /share privately/i);
+  return deepQueryAll('button[aria-label="Share privately"]').find(visible)
+    || findByText('button, ytcp-button, a, [role="button"]', /share privately/i);
 }
 
 function findShareEmailInput() {
