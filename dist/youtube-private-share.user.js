@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Private Share
 // @namespace    https://github.com/jnarayan3039/youtubePrivateSharing
-// @version      0.2.6
+// @version      0.2.7
 // @description  Share your Private YouTube videos with a list of emails via YouTube Studio
 // @match        https://studio.youtube.com/*
 // @run-at       document-idle
@@ -216,6 +216,33 @@ function realClick(el) {
   }
 }
 
+function keyPress(el, key) {
+  el.focus && el.focus();
+  for (const t of ['keydown', 'keyup']) {
+    el.dispatchEvent(new KeyboardEvent(t, { key, code: key === ' ' ? 'Space' : key, bubbles: true, composed: true, cancelable: true }));
+  }
+}
+
+// Try several ways of activating a control; returns the first Private radio that appears.
+async function activate(el) {
+  const inner = el.shadowRoot && el.shadowRoot.querySelector('button, #button, [role="button"]');
+  const attempts = [
+    ['pointer-click', () => realClick(el)],
+    ['inner-button', () => inner && realClick(inner)],
+    ['native-click', () => el.click()],
+    ['enter-key', () => keyPress(el, 'Enter')],
+    ['space-key', () => keyPress(el, ' ')],
+  ];
+  const tried = [];
+  for (const [name, fn] of attempts) {
+    try { fn(); } catch (e) { tried.push(name + ':err'); continue; }
+    const radio = await waitFor(findPrivateRadio, 2500);
+    if (radio) return { radio, tried: tried.concat(name + ':ok') };
+    tried.push(name);
+  }
+  return { radio: null, tried };
+}
+
 async function closeDialog() {
   const c = findCancelButton();
   if (c) c.click();
@@ -227,13 +254,13 @@ async function shareVideo(emails, dryRun) {
   if (!vis) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility control not found' }; }
   const targets = [vis, ...deepQueryAll('ytcp-video-metadata-visibility #container, #visibility-text, ytcp-video-metadata-visibility')]
     .filter((t, i, a) => a.indexOf(t) === i);
-  let radio = null;
+  let radio = null; const log = [];
   for (const t of targets) {
-    realClick(t);
-    radio = await waitFor(findPrivateRadio, 4000);
-    if (radio) break;
+    const r = await activate(t);
+    log.push(t.tagName.toLowerCase() + '#' + t.id + '=>' + r.tried.join(','));
+    if (r.radio) { radio = r.radio; break; }
   }
-  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found' }; }
+  if (!radio) { lastDiag = diagnose(); return { status: 'failed', reason: 'Visibility dialog not found [build 0.2.7; ' + log.join(' | ') + ']' }; }
   if (!radioChecked(radio)) { await closeDialog(); return { status: 'skipped', reason: 'not private' }; }
   const shareBtn = findSharePrivatelyButton();
   if (!shareBtn) { lastDiag = diagnose(); await closeDialog(); return { status: 'failed', reason: 'Share privately not found' }; }
@@ -265,7 +292,7 @@ async function shareVideo(emails, dryRun) {
 
 // Lists elements that look like visibility controls so selectors can be fixed from real markup.
 function diagnose() {
-  const out = ['build 0.2.6'];
+  const out = ['build 0.2.7'];
   const re = /visibility|^private$|^public$|^unlisted$|share privately/i;
   for (const el of deepQueryAll('*')) {
     const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
